@@ -102,23 +102,17 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -ldflags="-s -w" -o vivo-lk-unl
    adb pull /sdcard/Download/device_backup ./device_backup
    ```
 
-### Step 2：生成自签密钥并修补当前槽 LK
+### Step 2：一键修补当前槽 LK（内置默认密钥，无需自定义 `.pem`）
 
-使用 `vivo-lk-unlock` 生成一对属于你自己的 RSA-2048 密钥，并将其公钥写入当前活动槽 `lk_b.img`（自动更新 `cert2` 签名链）：
+`vivo-lk-unlock` 已内置配对好的默认 RSA-2048 公私钥对，无需手动 `keygen`，直接一行命令修补原厂 `lk_b.img` 即可（也可直接从 Releases 下载已修补好的 `lk_15.1.21.3_patched.img`）：
 
 ```bash
-# 1. 生成自签 RSA-2048 私钥（妥善保管 my_key.pem）
-./vivo-lk-unlock/vivo-lk-unlock keygen -out ./my_key.pem
-
-# 2. 使用自签公钥修补原厂 lk_b.img（-cmd 固定为 5 字节，默认推荐 veify）
 ./vivo-lk-unlock/vivo-lk-unlock patch \
   -in ./device_backup/lk_b.img \
-  -out ./device_backup/lk_b_patched.img \
-  -key ./my_key.pem \
-  -cmd veify
+  -out ./device_backup/lk_b_patched.img
 ```
 
-> 若只希望修补为默认内置公钥格式（不传 `-key`），直接运行 `./vivo-lk-unlock/vivo-lk-unlock patch -in ./device_backup/lk_b.img -out ./device_backup/lk_b_patched.img` 即可（Releases 中的 `lk_15.1.21.3_patched.img` 即为该方式生成）。
+> **可选（高级用户自定义密钥）**：如需使用自己生成的私钥，可先运行 `vivo-lk-unlock keygen -out ./my_key.pem`，再在 `patch` 与 `unlock` 时加上 `-key ./my_key.pem`。
 
 ### Step 3：写入修补后的当前槽 LK 并进入 Bootloader
 
@@ -152,13 +146,14 @@ adb reboot bootloader
    # 如仅测通信无需解锁，可直接重启回桌面：
    5. raw reboot               -> OKAY
    ```
-2. **使用自签私钥一键完成 Bootloader 解锁**（自动读取挑战 Token -> 本地 RSA-2048 SHA-256 签名 -> `download` 上传票据 -> 发送 `veify unlock`）：
+2. **一条命令完成 Bootloader 解锁**（无需自定义 `.pem`，自动使用内置默认私钥读取挑战 Token -> RSA-2048 SHA-256 签名 -> `download` 上传票据 -> 发送 `xingc unlock`）：
    ```bash
-   ./vivo-lk-unlock/vivo-lk-unlock unlock -key ./my_key.pem -cmd veify
+   ./vivo-lk-unlock/vivo-lk-unlock unlock
    # 预期输出:
-   # [OK] veify unlock 成功! OKAY
+   # [OK] xingc unlock 成功! OKAY
    # [*] getvar:unlocked = yes
    ```
+   （若 Step 2 使用了自定义 `-key ./my_key.pem`，此处对应加上 `-key ./my_key.pem`。）
 3. **验证解锁状态**：
    ```bash
    fastboot getvar unlocked

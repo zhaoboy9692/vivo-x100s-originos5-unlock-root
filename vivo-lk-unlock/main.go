@@ -23,18 +23,22 @@ func usage() {
 	fmt.Fprint(os.Stderr, `vivo-lk-unlock (Go 版 vivo MTK LK Patcher + Fastboot 挑战读取/解锁工具)
 
 用法:
-  # 默认直接使用内置 Xingc 公钥 + "xingc" 命令名修补 LK (100% 兼容 Xingc Unlock，无需 -key!)
-  vivo-lk-unlock patch  -in lk_orig.img -out lk_xingc.img
+  # 1. 一键修补 LK (内置默认密钥，无需 -key!)
+  vivo-lk-unlock patch  -in lk_orig.img -out lk_patched.img
 
-  # 清理 vendor_boot 中的反 Root 内核模块 (vr.ko / vklp.ko 及 modules.* 索引，保留 AVB 元数据)
+  # 2. 一键解锁 / 回锁 Bootloader (内置默认私钥，无需 -key!)
+  vivo-lk-unlock unlock [-serial <serial>]
+  vivo-lk-unlock lock   [-serial <serial>]
+
+  # 3. 清理 vendor_boot 中的反 Root 内核模块 (vr.ko / vklp.ko 及 modules.* 索引，保留 AVB 元数据)
   vivo-lk-unlock clean-vendor-boot -in vendor_boot.img -out vendor_boot_clean.img [-targets vr,vklp]
 
-  # 可选高级用法 (自定义密钥 / 读取 Fastboot 挑战 Token / 发送原始命令):
-  vivo-lk-unlock patch  -in lk_orig.img -out lk_custom.img -key my_key.pem [-cmd xingc|veify]
+  # 4. 可选高级用法 (自定义密钥 / 读取 Fastboot 挑战 Token / 发送原始命令):
   vivo-lk-unlock keygen -out my_key.pem
-  vivo-lk-unlock token  [-serial <serial>]
+  vivo-lk-unlock patch  -in lk_orig.img -out lk_custom.img -key my_key.pem [-cmd xingc|veify]
   vivo-lk-unlock unlock -key my_key.pem [-cmd xingc|veify] [-serial <serial>]
   vivo-lk-unlock lock   -key my_key.pem [-cmd xingc|veify] [-serial <serial>]
+  vivo-lk-unlock token  [-serial <serial>]
   vivo-lk-unlock raw    [-serial <serial>] <fastboot_command>
 `)
 }
@@ -140,18 +144,23 @@ func cmdPatch(args []string) error {
 
 func cmdUnlockOrLock(action string, args []string) error {
 	fs := flag.NewFlagSet(action, flag.ExitOnError)
-	keyPath := fs.String("key", "", "自研 RSA-2048 私钥 PEM 路径")
-	cmdName := fs.String("cmd", "veify", "patched LK 中的命令名 ('veify' 或 'xingc')")
+	keyPath := fs.String("key", "", "可选: 自定义 RSA-2048 私钥 PEM 路径 (留空则使用内置默认私钥)")
+	cmdName := fs.String("cmd", "xingc", "patched LK 中的命令名 (默认 'xingc'，自定义可选 'veify')")
 	serial := fs.String("serial", "", "指定 Fastboot 设备序列号 (可选)")
 	_ = fs.Parse(args)
 
-	if *keyPath == "" {
-		return fmt.Errorf("%s 需要 -key 参数", action)
-	}
 	if len(*cmdName) != 5 {
 		return fmt.Errorf("-cmd 必须为 5 字节")
 	}
-	priv, err := loadPrivateKey(*keyPath)
+	var (
+		priv *rsa.PrivateKey
+		err  error
+	)
+	if *keyPath == "" {
+		priv, err = lkpatch.BuiltinDefaultPrivateKey()
+	} else {
+		priv, err = loadPrivateKey(*keyPath)
+	}
 	if err != nil {
 		return err
 	}

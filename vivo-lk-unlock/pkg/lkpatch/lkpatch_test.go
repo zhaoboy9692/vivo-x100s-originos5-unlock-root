@@ -1,12 +1,39 @@
 package lkpatch
 
 import (
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/hex"
 	"math/big"
 	"os"
 	"testing"
 )
+
+func TestBuiltinKeyPairSignVerify(t *testing.T) {
+	priv, err := BuiltinDefaultPrivateKey()
+	if err != nil {
+		t.Fatalf("BuiltinDefaultPrivateKey failed: %v", err)
+	}
+	pub516, n0inv, err := BuildLibmincryptPub516(&priv.PublicKey)
+	if err != nil {
+		t.Fatalf("BuildLibmincryptPub516 failed: %v", err)
+	}
+	if hex.EncodeToString(pub516) != BuiltinXingcPub516Hex {
+		t.Fatalf("builtin private key does not match BuiltinXingcPub516Hex (n0inv=0x%08x)", n0inv)
+	}
+	token := []byte("emmcid=00000000000000000000000000000000000000000000&extra=UNKOWN&key=hedgehog&op=unlock0&seed=test&ver=Alpha0.lk1")
+	digest := sha256.Sum256(token)
+	sig, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatalf("SignPKCS1v15 failed: %v", err)
+	}
+	if err := rsa.VerifyPKCS1v15(&priv.PublicKey, crypto.SHA256, digest[:], sig); err != nil {
+		t.Fatalf("VerifyPKCS1v15 failed: %v", err)
+	}
+	t.Logf("Builtin keypair verified! n0inv=0x%08x, sigHexLen=%d", n0inv, len(hex.EncodeToString(sig)))
+}
 
 func TestPatchLKMatchesXingcByteForByte(t *testing.T) {
 	origPath := os.Getenv("TEST_LK_ORIG")
@@ -14,7 +41,6 @@ func TestPatchLKMatchesXingcByteForByte(t *testing.T) {
 	if origPath == "" || xingcPath == "" {
 		t.Skip("set TEST_LK_ORIG and TEST_LK_XINGC to run byte-for-byte comparison test")
 	}
-
 	orig, err := os.ReadFile(origPath)
 	if err != nil {
 		t.Skipf("orig lk.img not present: %v", err)
@@ -23,14 +49,11 @@ func TestPatchLKMatchesXingcByteForByte(t *testing.T) {
 	if err != nil {
 		t.Skipf("reference lk_xingc.img not present: %v", err)
 	}
-
-	// 从参考镜像提取 RSA-2048 模数 n
 	nBytes := xingc[0x200+0x17fa4c+4 : 0x200+0x17fa4c+4+256]
 	pub := &rsa.PublicKey{
 		N: new(big.Int).SetBytes(nBytes),
 		E: 65537,
 	}
-
 	out, info, err := PatchLK(orig, pub, "xingc")
 	if err != nil {
 		t.Fatalf("PatchLK failed: %v", err)
