@@ -1,12 +1,5 @@
 package vendorboot
 
-/*
-#cgo pkg-config: liblz4
-#include <lz4.h>
-#include <lz4hc.h>
-*/
-import "C"
-
 import (
 	"bytes"
 	"compress/gzip"
@@ -14,7 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"unsafe"
+
+	"github.com/pierrec/lz4/v4"
 )
 
 const (
@@ -63,7 +57,7 @@ func DecodeRamdisk(src []byte) ([]byte, CodecFormat, error) {
 	return nil, "", fmt.Errorf("unsupported ramdisk compression magic: %x", src[:8])
 }
 
-// EncodeRamdisk 按指定格式重压缩 ramdisk（LZ4_LEGACY 调用官方 liblz4 fast / HC level 3）
+// EncodeRamdisk 按指定格式重压缩 ramdisk（LZ4_LEGACY 使用纯 Go pierrec/lz4/v4，支持全平台静态编译）
 func EncodeRamdisk(plain []byte, format CodecFormat, highCompression bool) ([]byte, error) {
 	switch format {
 	case FormatRAW:
@@ -116,14 +110,9 @@ func decodeLZ4Legacy(src []byte) ([]byte, CodecFormat, error) {
 		}
 		blk := src[pos : pos+blkLen]
 		pos += blkLen
-		n := int(C.LZ4_decompress_safe(
-			(*C.char)(unsafe.Pointer(&blk[0])),
-			(*C.char)(unsafe.Pointer(&dstBlock[0])),
-			C.int(len(blk)),
-			C.int(len(dstBlock)),
-		))
-		if n < 0 {
-			return nil, "", fmt.Errorf("liblz4 decompress failed (code=%d) at offset %d", n, pos-blkLen)
+		n, err := lz4.UncompressBlock(blk, dstBlock)
+		if err != nil {
+			return nil, "", fmt.Errorf("lz4 decompress failed at offset %d: %w", pos-blkLen, err)
 		}
 		if out.Len()+n > maxExpanded {
 			return nil, "", errors.New("LZ4 expanded ramdisk exceeds 256 MiB")
@@ -145,8 +134,9 @@ func encodeLZ4Legacy(plain []byte, lgTrailer bool, highComp bool) ([]byte, error
 	binary.LittleEndian.PutUint32(hdr[:], lz4LegacyMagic)
 	out.Write(hdr[:])
 
-	maxDst := int(C.LZ4_compressBound(C.int(lz4BlockSize)))
-	dstBuf := make([]byte, maxDst)
+	dstBuf := make([]byte, lz4.CompressBlockBound(lz4BlockSize))
+	var cFast lz4.Compressor
+	cHC := lz4.CompressorHC{Level: lz4.Level3}
 
 	for off := 0; off < len(plain); off += lz4BlockSize {
 		end := off + lz4BlockSize
@@ -154,26 +144,21 @@ func encodeLZ4Legacy(plain []byte, lgTrailer bool, highComp bool) ([]byte, error
 			end = len(plain)
 		}
 		chunk := plain[off:end]
-		var n int
+		var (
+			n   int
+			err error
+		)
 		if highComp {
-			// 标准 LZ4 HC level 3 高压缩模式
-			n = int(C.LZ4_compress_HC(
-				(*C.char)(unsafe.Pointer(&chunk[0])),
-				(*C.char)(unsafe.Pointer(&dstBuf[0])),
-				C.int(len(chunk)),
-				C.int(len(dstBuf)),
-				C.int(3),
-			))
+			n, err = cHC.CompressBlock(chunk, dstBuf)
 		} else {
-			n = int(C.LZ4_compress_default(
-				(*C.char)(unsafe.Pointer(&chunk[0])),
-				(*C.char)(unsafe.Pointer(&dstBuf[0])),
-				C.int(len(chunk)),
-				C.int(len(dstBuf)),
-			))
+			n, err = cFast.CompressBlock(chunk, dstBuf)
 		}
-		if n <= 0 {
-			return nil, fmt.Errorf("liblz4 compress failed (highComp=%v, srcLen=%d)", highComp, len(chunk))
+		if err != nil {
+			return nil, fmt.Errorf("lz4 compress failed (highComp=%v, srcLen=%d): %w", highComp, len(chunk), err)
+		}
+		if n == 0 {
+			// 极少数完全不可压缩块：以纯字面量 LZ4 block 封装
+			n = encodeUncompressedLZ4Block(chunk, dstBuf)
 		}
 		binary.LittleEndian.PutUint32(hdr[:], uint32(n))
 		out.Write(hdr[:])
@@ -184,4 +169,26 @@ func encodeLZ4Legacy(plain []byte, lgTrailer bool, highComp bool) ([]byte, error
 		out.Write(hdr[:])
 	}
 	return out.Bytes(), nil
+}
+
+func encodeUncompressedLZ4Block(src, dst []byte) int {
+	litLen := len(src)
+	pos := 0
+	if litLen >= 15 {
+		dst[pos] = 0xF0
+		pos++
+		rem := litLen - 15
+		for rem >= 255 {
+			dst[pos] = 255
+			pos++
+			rem -= 255
+		}
+		dst[pos] = byte(rem)
+		pos++
+	} else {
+		dst[pos] = byte(litLen << 4)
+		pos++
+	}
+	pos += copy(dst[pos:], src)
+	return pos
 }

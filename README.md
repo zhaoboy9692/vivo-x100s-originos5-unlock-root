@@ -18,7 +18,7 @@
 | **当前槽位与最终状态** | `b` 槽，`unlocked: yes`（`Orange State`），`uid=0(root) context=u:r:magisk:s0`，`vr.ko` 已完全移除 |
 
 > **原厂固件参考**：可在 [https://rom.oppo.help/](https://rom.oppo.help/) 按产品代号（`PD2359` / `PD2309`）检索与当前设备版本号精确一致的原厂固件包，提取 `boot.img`、`init_boot.img`、`vendor_boot.img`、`lk.img` 作为修补源与救砖兜底。  
-> **懒人直下（Releases）**：同机型同版本（OriginOS 5 `15.1.21.3`）可直接前往 **[Releases v1.0.0](https://github.com/zhaoboy9692/vivo-x100s-originos5-unlock-root/releases/tag/v1.0.0)** 下载预编译二进制 `vivo-lk-unlock-darwin-arm64`、已修补的 `lk_15.1.21.3_patched.img`、已去 `vr.ko` 的 `vendor_boot_15.1.21.3_no_vr.img`、已打好 APatch 的 `apatch_11289_0.13.9_boot_15.1.21.3_qwer1234.img`（**SuperKey 密钥：`qwer1234`**）以及全套原厂兜底镜像。
+> **懒人直下（Releases）**：同机型同版本（OriginOS 5 `15.1.21.3`）可直接前往 **[Releases v1.0.0](https://github.com/zhaoboy9692/vivo-x100s-originos5-unlock-root/releases/tag/v1.0.0)** 下载全平台预编译二进制（Windows x64 / macOS arm64 / macOS x64，零外部依赖）、临时 Root APK（`Sesame-r13-rc2`、`SukiSU_Nova`）、已修补的 `lk_15.1.21.3_patched.img`、已去 `vr.ko` 的 `vendor_boot_15.1.21.3_no_vr.img`、已打好 APatch 的 `apatch_11289_0.13.9_boot_15.1.21.3_qwer1234.img`（**SuperKey 密钥：`qwer1234`**）以及全套原厂兜底镜像。
 
 ---
 
@@ -29,17 +29,22 @@
 2. `clean-vendor-boot`：解析 `vendor_boot` v3/v4（支持 `RAW` / `GZIP` / `LZ4_LEGACY`），物理移除 `vr.ko` / `vklp.ko` 及 8 类 `modules.*` 索引文件，自动切换官方 `liblz4` HC level 3 高压缩并完整保留原有 `DTB`、`recovery` ramdisk 与 `AVB0`/`AVBf` 元数据；
 3. `token` / `unlock` / `lock` / `raw`：通过 `libusb` 读取 Fastboot 解锁挑战或执行自定义密钥签名解锁。
 
-### macOS 编译依赖与构建
+### 跨平台静态编译（Windows x64 / macOS arm64 / macOS x64，零外部依赖）
 
 ```bash
-# 安装依赖
-brew install go libusb lz4 pkg-config
-
-# 编译
 cd vivo-lk-unlock
-go test -v ./...
-go build -o vivo-lk-unlock .
+
+# Windows x64
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-s -w" -o vivo-lk-unlock-windows-amd64.exe .
+
+# macOS Apple Silicon (arm64)
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -ldflags="-s -w" -o vivo-lk-unlock-darwin-arm64 .
+
+# macOS Intel (x64)
+CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -ldflags="-s -w" -o vivo-lk-unlock-darwin-amd64 .
 ```
+
+> 如需在 macOS/Linux 上启用 `token` / `unlock` / `raw` 直连 Fastboot USB，安装 `libusb` 后使用 `CGO_ENABLED=1 go build -o vivo-lk-unlock .` 编译即可。
 
 > **提示**：如需运行带真实镜像的单元测试，可通过环境变量传入本地镜像路径：
 > ```bash
