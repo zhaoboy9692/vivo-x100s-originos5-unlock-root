@@ -61,15 +61,35 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -ldflags="-s -w" -o vivo-lk-unl
 > 2. 操作前务必备份当前设备的原厂 `lk_a`、`lk_b`、`seccfg`、`misc`、`boot`、`init_boot`、`vendor_boot` 镜像到电脑；
 > 3. **强烈建议全程不要刷写 `misc` 分区**（不要使用会写入 `boot-fastboot` 标记的切槽 `misc` 镜像），直接修补并刷入当前活动槽 LK 即可一次亮屏开机，避免 5 秒解锁提示后黑屏。
 
-### Step 1：获取临时 Root 并备份原厂分区
+### Step 1：安装临时 Root APK、获取临时 Root 并备份原厂分区
+
+本步骤使用 [Releases v1.0.0](https://github.com/zhaoboy9692/vivo-x100s-originos5-unlock-root/releases/tag/v1.0.0) 中提供的两个**独立 Android APK**（与 Go 工具无关，仅用于在未解 BL 前获取一次内存级临时 Root 以备份原厂分区和写入修补后的 LK，重启即失效）：
+
+| APK 文件 | 作用说明 |
+| --- | --- |
+| **`Sesame-r13-rc2-arm64-debug.apk`** | **临时 Root 提权执行端**：适配 OriginOS 5 `15.1.21.3`（内核 `6.1.124` / 安全补丁 `2025-10-01`），负责在未解 BL 的系统内完成内存级临时提权并注入临时 su 环境。 |
+| **`SukiSU_Nova_v3.0.0_35000-arm64-v8a-release.apk`** | **临时 Root 权限管理端**：配合 `Sesame` 使用，用于在临时 Root 生效后给 `Shell (com.android.shell)` 授权 `su` 权限，使电脑端可通过 `adb shell su -c ...` 执行分区备份与写入。 |
 
 1. 手机开启「开发者选项 -> USB 调试」，连接电脑确认 `adb` 在线并查看当前活动槽位（示例为 `_b`）：
    ```bash
    adb devices -l
    adb shell getprop ro.boot.slot_suffix
    ```
-2. 在手机上通过适配当前内核与安全补丁的临时 Root 工具获取临时 Root 权限（注：操作时保持屏幕常亮、避免同时运行其他抢占临时 Root 的应用，防止卡死）。
-3. 导出原厂关键分区备份到电脑（以活动槽 `_b` 为例）：
+2. 安装上述两个 APK：
+   ```bash
+   adb install -r Sesame-r13-rc2-arm64-debug.apk
+   adb install -r SukiSU_Nova_v3.0.0_35000-arm64-v8a-release.apk
+   ```
+3. **激活临时 Root（防卡死要点）**：
+   - 先保持屏幕常亮、关闭后台无关应用，**不要**同时打开其他抢占 Root 的工具；
+   - 打开手机上的 **Sesame**，点击激活临时 Root（提示成功后保持常亮，切勿重启）；
+   - 打开 **SukiSU Nova**，在「超级用户」列表中为 **`Shell`** 开启 Root 授权；
+   - 在电脑终端验证临时 Root 生效：
+     ```bash
+     adb shell su -c id
+     # 预期输出: uid=0(root) gid=0(root) ...
+     ```
+4. 导出原厂关键分区备份到电脑（以活动槽 `_b` 为例）：
    ```bash
    adb shell su -c "mkdir -p /sdcard/Download/device_backup && \
      dd if=/dev/block/by-name/lk_a of=/sdcard/Download/device_backup/lk_a.img && \
