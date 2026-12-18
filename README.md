@@ -136,12 +136,21 @@ adb reboot bootloader
 
 > **注意**：`token` 与 `unlock` 子命令需要直连 Fastboot USB，请使用开启 CGO 并链接 `libusb-1.0` 编译的版本（`brew install libusb && CGO_ENABLED=1 go build -o vivo-lk-unlock .`）。
 
-1. **验证 Bootloader Fastboot 通信正常**（只读，不修改设备状态）：
+1. **验证 Bootloader Fastboot 通信正常**（只读，不修改设备状态，不清除数据）：
    ```bash
-   # 确认处于 Bootloader Fastboot (is-userspace: no) 且能正常读取解锁挑战 Token
    ./vivo-lk-unlock/vivo-lk-unlock raw getvar:is-userspace
+   ./vivo-lk-unlock/vivo-lk-unlock raw getvar:unlocked
+   ./vivo-lk-unlock/vivo-lk-unlock raw getvar:current-slot
    ./vivo-lk-unlock/vivo-lk-unlock token
-   # 预期输出: [OK] serial=... token(113B): ...
+   ```
+   **预期输出**（未解锁前 `unlocked` 为 `no`，解锁后为 `yes`）：
+   ```text
+   1. raw getvar:is-userspace  -> OKAY no
+   2. raw getvar:unlocked      -> OKAY no   (解锁后为 OKAY yes)
+   3. raw getvar:current-slot  -> OKAY b
+   4. token (getinfo+dumpinfo) -> [OK] serial=<serial> token(113B): emmcid=<emmcid>&extra=UNKOWN&key=hedgehog&op=unlock0&seed=...&ver=Alpha0.lk1
+   # 如仅测通信无需解锁，可直接重启回桌面：
+   5. raw reboot               -> OKAY
    ```
 2. **使用自签私钥一键完成 Bootloader 解锁**（自动读取挑战 Token -> 本地 RSA-2048 SHA-256 签名 -> `download` 上传票据 -> 发送 `veify unlock`）：
    ```bash
