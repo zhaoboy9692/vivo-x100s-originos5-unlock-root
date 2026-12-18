@@ -17,7 +17,8 @@
 | **安全补丁级别** | `2025-10-01` |
 | **当前槽位与最终状态** | `b` 槽，`unlocked: yes`（`Orange State`），`uid=0(root) context=u:r:magisk:s0`，`vr.ko` 已完全移除 |
 
-> **原厂固件参考**：可在 [https://rom.oppo.help/](https://rom.oppo.help/) 按产品代号（`PD2359` / `PD2309`）检索与当前设备版本号精确一致的原厂固件包，提取 `boot.img`、`init_boot.img`、`vendor_boot.img`、`lk.img` 作为修补源与救砖兜底。
+> **原厂固件参考**：可在 [https://rom.oppo.help/](https://rom.oppo.help/) 按产品代号（`PD2359` / `PD2309`）检索与当前设备版本号精确一致的原厂固件包，提取 `boot.img`、`init_boot.img`、`vendor_boot.img`、`lk.img` 作为修补源与救砖兜底。  
+> **懒人直下（Releases）**：同机型同版本（OriginOS 5 `15.1.21.3`）可直接前往 **[Releases v1.0.0](https://github.com/zhaoboy9692/vivo-x100s-originos5-unlock-root/releases/tag/v1.0.0)** 下载预编译二进制 `vivo-lk-unlock-darwin-arm64`、已修补的 `lk_15.1.21.3_patched.img`、已去 `vr.ko` 的 `vendor_boot_15.1.21.3_no_vr.img` 以及全套原厂兜底镜像。
 
 ---
 
