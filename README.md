@@ -241,6 +241,13 @@ NO_VR_MODULE_LOADED
 
 ---
 
+## 致谢（Credits）
+
+- 特别感谢 **Xingc** 在 MTK vivo 机型 Bootloader 解锁方案上的开源思路与贡献；
+- 感谢 **Sesame**、**SukiSU Nova**、**APatch** 及相关开源玩机社区作者们的辛勤付出。
+
+---
+
 ## 免责声明
 
 本项目仅供个人设备学习、研究与合法玩机交流使用。刷机与解锁 Bootloader 存在一定风险，操作前请务必完整备份数据与原厂分区镜像，一切操作后果由操作者自行承担。
