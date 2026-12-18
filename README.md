@@ -1,0 +1,195 @@
+# vivo X100s (PD2359) OriginOS 5 Bootloader 解锁、去 `vr.ko` 与 APatch 永久 Root 实战指南
+
+本仓库记录了 **vivo X100s（天玑 9300+）OriginOS 5** 从零开始完成 **Bootloader 解锁 -> 清理 `vendor_boot` 中的 `vr.ko` -> 刷入 APatch 获取完整永久 Root** 的全流程实操指南，并附带自研 Go 工具 [`vivo-lk-unlock`](./vivo-lk-unlock/)（支持 LK 修补、`vendor_boot` 反 Root 模块清理与 Fastboot 挑战读取）。
+
+---
+
+## 一、实测机型与系统版本
+
+| 项目 | 实测环境信息 |
+| --- | --- |
+| **机型 / 型号** | vivo X100s（`V2359A`） |
+| **产品代号 / Device** | `PD2359`（固件标识 `PD2309` / `PD2309M`） |
+| **硬件平台 (SoC)** | MediaTek 天玑 9300+（`MT6989`，ARM64） |
+| **系统版本** | OriginOS 5 — `PD2309_A_15.1.21.3.W10.V000L1` |
+| **Android 版本** | Android 15（SDK 35） |
+| **内核版本** | `6.1.124-android14-11`（GKI 6.1） |
+| **安全补丁级别** | `2025-10-01` |
+| **当前槽位与最终状态** | `b` 槽，`unlocked: yes`（`Orange State`），`uid=0(root) context=u:r:magisk:s0`，`vr.ko` 已完全移除 |
+
+> **原厂固件参考**：可在 [https://rom.oppo.help/](https://rom.oppo.help/) 按产品代号（`PD2359` / `PD2309`）检索与当前设备版本号精确一致的原厂固件包，提取 `boot.img`、`init_boot.img`、`vendor_boot.img`、`lk.img` 作为修补源与救砖兜底。
+
+---
+
+## 二、工具编译（`vivo-lk-unlock`）
+
+本仓库内置的 Go 工具 [`vivo-lk-unlock`](./vivo-lk-unlock/) 提供三个核心能力：
+1. `patch`：对原厂 `lk.img` 进行修补与签名链更新，输出可解锁的 `lk` 镜像；
+2. `clean-vendor-boot`：解析 `vendor_boot` v3/v4（支持 `RAW` / `GZIP` / `LZ4_LEGACY`），物理移除 `vr.ko` / `vklp.ko` 及 8 类 `modules.*` 索引文件，自动切换官方 `liblz4` HC level 3 高压缩并完整保留原有 `DTB`、`recovery` ramdisk 与 `AVB0`/`AVBf` 元数据；
+3. `token` / `unlock` / `lock` / `raw`：通过 `libusb` 读取 Fastboot 解锁挑战或执行自定义密钥签名解锁。
+
+### macOS 编译依赖与构建
+
+```bash
+# 安装依赖
+brew install go libusb lz4 pkg-config
+
+# 编译
+cd vivo-lk-unlock
+go test -v ./...
+go build -o vivo-lk-unlock .
+```
+
+> **提示**：如需运行带真实镜像的单元测试，可通过环境变量传入本地镜像路径：
+> ```bash
+> TEST_VENDOR_BOOT=/path/to/vendor_boot.img TEST_LK_ORIG=/path/to/lk_b.img go test -v ./...
+> ```
+
+---
+
+## 三、完整操作流程
+
+> [!CAUTION]
+> **重要安全提醒**：
+> 1. 刷机与解锁会**清除手机全部数据**，请提前做好个人资料备份；
+> 2. 操作前务必备份当前设备的原厂 `lk_a`、`lk_b`、`seccfg`、`misc`、`boot`、`init_boot`、`vendor_boot` 镜像到电脑；
+> 3. **强烈建议全程不要刷写 `misc` 分区**（不要使用会写入 `boot-fastboot` 标记的切槽 `misc` 镜像），直接修补并刷入当前活动槽 LK 即可一次亮屏开机，避免 5 秒解锁提示后黑屏。
+
+### Step 1：获取临时 Root 并备份原厂分区
+
+1. 手机开启「开发者选项 -> USB 调试」，连接电脑确认 `adb` 在线并查看当前活动槽位（示例为 `_b`）：
+   ```bash
+   adb devices -l
+   adb shell getprop ro.boot.slot_suffix
+   ```
+2. 在手机上通过适配当前内核与安全补丁的临时 Root 工具获取临时 Root 权限（注：操作时保持屏幕常亮、避免同时运行其他抢占临时 Root 的应用，防止卡死）。
+3. 导出原厂关键分区备份到电脑（以活动槽 `_b` 为例）：
+   ```bash
+   adb shell su -c "mkdir -p /sdcard/Download/device_backup && \
+     dd if=/dev/block/by-name/lk_a of=/sdcard/Download/device_backup/lk_a.img && \
+     dd if=/dev/block/by-name/lk_b of=/sdcard/Download/device_backup/lk_b.img && \
+     dd if=/dev/block/by-name/seccfg of=/sdcard/Download/device_backup/seccfg.img && \
+     dd if=/dev/block/by-name/misc of=/sdcard/Download/device_backup/misc_orig.img && \
+     dd if=/dev/block/by-name/boot_b of=/sdcard/Download/device_backup/boot_b.img && \
+     dd if=/dev/block/by-name/vendor_boot_b of=/sdcard/Download/device_backup/vendor_boot_b.img"
+
+   adb pull /sdcard/Download/device_backup ./device_backup
+   ```
+
+### Step 2：使用 `vivo-lk-unlock` 修补当前槽 LK
+
+在电脑上对原厂 `lk_b.img` 执行修补：
+
+```bash
+./vivo-lk-unlock/vivo-lk-unlock patch \
+  -in ./device_backup/lk_b.img \
+  -out ./device_backup/lk_b_patched.img
+```
+
+（若使用自定义 RSA-2048 私钥，可先运行 `vivo-lk-unlock keygen -out my_key.pem`，再在 `patch` 时加上 `-key my_key.pem`。）
+
+### Step 3：写入修补后的当前槽 LK 并进入 Bootloader
+
+将 `lk_b_patched.img` 推送回手机，在临时 Root 下写入当前活动槽 `lk_b`（**不动 `misc` 分区**）：
+
+```bash
+adb push ./device_backup/lk_b_patched.img /data/local/tmp/lk_b_patched.img
+adb shell su -c "dd if=/data/local/tmp/lk_b_patched.img of=/dev/block/by-name/lk_b bs=4096 conv=fsync && sync"
+
+# 写入完成后直接重启至 Bootloader Fastboot
+adb reboot bootloader
+```
+
+### Step 4：执行 Bootloader 解锁并清除数据
+
+1. 手机进入 Bootloader Fastboot 模式后，使用对应的解锁端（或若采用自签密钥，运行 `./vivo-lk-unlock/vivo-lk-unlock unlock -key my_key.pem`）完成解锁。
+2. 验证解锁状态：
+   ```bash
+   fastboot getvar unlocked
+   # 预期输出: unlocked: yes
+   ```
+3. 重启进入官方 Recovery 清除全部数据（首次解锁必须清数据才能正常解密进系统）：
+   ```bash
+   fastboot reboot recovery
+   ```
+   在手机屏幕依次选择 **「清除数据」 -> 「清除所有数据」**，完成后返回重启。屏幕显示 5 秒 `Orange State` 提示后即可正常亮屏进入 OriginOS 5 桌面。
+
+### Step 5：使用 `vivo-lk-unlock` 清理 `vendor_boot` 中的 `vr.ko`
+
+vivo 系统会在启动阶段从 `vendor_boot` 加载反 Root 内核模块 `vr.ko`（`lsmod` 可见 `vr 36864 0 [permanent]`）。在电脑上用 `clean-vendor-boot` 子命令从原版 `vendor_boot.img` 物理移除 `vr.ko` / `vklp.ko` 及全部 `modules.*` 索引：
+
+```bash
+./vivo-lk-unlock/vivo-lk-unlock clean-vendor-boot \
+  -in ./device_backup/vendor_boot_b.img \
+  -out ./device_backup/vendor_boot_clean.img \
+  -targets vr,vklp
+```
+
+实测对 OriginOS 5 `15.1.21.3` 原版 `vendor_boot.img`（`128 MB`, v4）的输出效果：
+- 物理移除 2 个模块：`lib/modules/6.1-gki/vr.ko`、`lib/modules/vr.ko`；
+- 同步重写 8 个索引：`modules.dep`、`modules.load`、`modules.load.recovery`、`modules.softdep`（`lib/modules/6.1-gki/` 与 `lib/modules/` 两套目录）；
+- `frag 1 ("recovery")`、`DTB`、`AVB0` 与 `AVBf` Footer 原样完整保留，不影响 `fastbootd` 与 Recovery。
+
+### Step 6：修补 `boot.img` 并通过 `fastbootd` 刷入永久 Root
+
+1. 将原厂 `boot_b.img` 推送到手机，在手机上使用 **APatch**（实测版本 `0.13.9` / `11289`）选择该镜像完成修补，并导出修补后的 `apatch_patched_*.img` 到电脑：
+   ```bash
+   adb push ./device_backup/boot_b.img /sdcard/Download/boot_15.1.21.3.img
+   # 在手机 APatch App 中修补完成后拉取回电脑
+   adb pull /sdcard/Download/apatch_patched_*.img ./device_backup/
+   ```
+2. 重启进入 **`fastbootd`**（`is-userspace: yes`），刷入清理后的 `vendor_boot_clean.img` 与 APatch 修补后的 `boot` 镜像：
+   ```bash
+   adb reboot fastboot
+
+   # 确认处于 fastbootd 且槽位正确
+   fastboot getvar is-userspace
+   fastboot getvar current-slot
+
+   # 刷入当前活动槽 (示例为 b 槽)
+   fastboot flash vendor_boot_b ./device_backup/vendor_boot_clean.img
+   fastboot flash boot_b ./device_backup/apatch_patched_*.img
+   fastboot reboot
+   ```
+
+### Step 7：验证永久 Root 与 `vr.ko` 彻底清除
+
+开机进入桌面并开启 USB 调试后验证：
+
+```bash
+adb shell 'su -c "id; lsmod | grep -iE \"^(vr|vklp)[[:space:]]\" || echo NO_VR_MODULE_LOADED"'
+```
+
+实机验证通过输出：
+```text
+uid=0(root) gid=0(root) groups=0(root) context=u:r:magisk:s0
+NO_VR_MODULE_LOADED
+```
+
+---
+
+## 四、常见问题与救砖排障
+
+### 1. 解锁后显示 5 秒 `Orange State` 提示就黑屏，无法进桌面？
+- **原因**：此前刷入过带有 `boot-fastboot` 标记的切槽 `misc` 镜像，导致每次开机被 LK 拦截停留在无画面的隐藏 Bootloader Fastboot 中。
+- **解决**：黑屏插线状态下直接切入 `fastbootd` 刷回原版干净 `misc_orig.img` 并切回原槽位：
+  ```bash
+  fastboot reboot fastboot
+  fastboot flash misc ./device_backup/misc_orig.img
+  fastboot --set-active=b
+  fastboot reboot recovery   # 清一次数据后重启即可正常亮屏开机
+  ```
+
+### 2. 刷入 `vendor_boot` 或 `boot` 后不开机怎么办？
+- Bootloader Fastboot 运行在 `lk` 分区中，不依赖 `boot` 与 `vendor_boot`。长按 **「电源键 + 音量下键」** 进入 Bootloader Fastboot，刷回原厂备份即可秒还原：
+  ```bash
+  fastboot flash boot_b ./device_backup/boot_b.img
+  fastboot flash vendor_boot_b ./device_backup/vendor_boot_b.img
+  fastboot reboot
+  ```
+
+---
+
+## 免责声明
+
+本项目仅供个人设备学习、研究与合法玩机交流使用。刷机与解锁 Bootloader 存在一定风险，操作前请务必完整备份数据与原厂分区镜像，一切操作后果由操作者自行承担。
