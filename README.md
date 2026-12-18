@@ -102,21 +102,27 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -ldflags="-s -w" -o vivo-lk-unl
    adb pull /sdcard/Download/device_backup ./device_backup
    ```
 
-### Step 2：使用 `vivo-lk-unlock` 修补当前槽 LK
+### Step 2：生成自签密钥并修补当前槽 LK
 
-在电脑上对原厂 `lk_b.img` 执行修补：
+使用 `vivo-lk-unlock` 生成一对属于你自己的 RSA-2048 密钥，并将其公钥写入当前活动槽 `lk_b.img`（自动更新 `cert2` 签名链）：
 
 ```bash
+# 1. 生成自签 RSA-2048 私钥（妥善保管 my_key.pem）
+./vivo-lk-unlock/vivo-lk-unlock keygen -out ./my_key.pem
+
+# 2. 使用自签公钥修补原厂 lk_b.img（-cmd 固定为 5 字节，默认推荐 veify）
 ./vivo-lk-unlock/vivo-lk-unlock patch \
   -in ./device_backup/lk_b.img \
-  -out ./device_backup/lk_b_patched.img
+  -out ./device_backup/lk_b_patched.img \
+  -key ./my_key.pem \
+  -cmd veify
 ```
 
-（若使用自定义 RSA-2048 私钥，可先运行 `vivo-lk-unlock keygen -out my_key.pem`，再在 `patch` 时加上 `-key my_key.pem`。）
+> 若只希望修补为默认内置公钥格式（不传 `-key`），直接运行 `./vivo-lk-unlock/vivo-lk-unlock patch -in ./device_backup/lk_b.img -out ./device_backup/lk_b_patched.img` 即可（Releases 中的 `lk_15.1.21.3_patched.img` 即为该方式生成）。
 
 ### Step 3：写入修补后的当前槽 LK 并进入 Bootloader
 
-将 `lk_b_patched.img` 推送回手机，在临时 Root 下写入当前活动槽 `lk_b`（**不动 `misc` 分区**）：
+将 `lk_b_patched.img` 推送回手机，在临时 Root 下写入当前活动槽 `lk_b`（**全程不动 `misc` 分区**）：
 
 ```bash
 adb push ./device_backup/lk_b_patched.img /data/local/tmp/lk_b_patched.img
@@ -126,15 +132,30 @@ adb shell su -c "dd if=/data/local/tmp/lk_b_patched.img of=/dev/block/by-name/lk
 adb reboot bootloader
 ```
 
-### Step 4：执行 Bootloader 解锁并清除数据
+### Step 4：验证 Fastboot 通信、执行解锁并清除数据
 
-1. 手机进入 Bootloader Fastboot 模式后，使用对应的解锁端（或若采用自签密钥，运行 `./vivo-lk-unlock/vivo-lk-unlock unlock -key my_key.pem`）完成解锁。
-2. 验证解锁状态：
+> **注意**：`token` 与 `unlock` 子命令需要直连 Fastboot USB，请使用开启 CGO 并链接 `libusb-1.0` 编译的版本（`brew install libusb && CGO_ENABLED=1 go build -o vivo-lk-unlock .`）。
+
+1. **验证 Bootloader Fastboot 通信正常**（只读，不修改设备状态）：
+   ```bash
+   # 确认处于 Bootloader Fastboot (is-userspace: no) 且能正常读取解锁挑战 Token
+   ./vivo-lk-unlock/vivo-lk-unlock raw getvar:is-userspace
+   ./vivo-lk-unlock/vivo-lk-unlock token
+   # 预期输出: [OK] serial=... token(113B): ...
+   ```
+2. **使用自签私钥一键完成 Bootloader 解锁**（自动读取挑战 Token -> 本地 RSA-2048 SHA-256 签名 -> `download` 上传票据 -> 发送 `veify unlock`）：
+   ```bash
+   ./vivo-lk-unlock/vivo-lk-unlock unlock -key ./my_key.pem -cmd veify
+   # 预期输出:
+   # [OK] veify unlock 成功! OKAY
+   # [*] getvar:unlocked = yes
+   ```
+3. **验证解锁状态**：
    ```bash
    fastboot getvar unlocked
    # 预期输出: unlocked: yes
    ```
-3. 重启进入官方 Recovery 清除全部数据（首次解锁必须清数据才能正常解密进系统）：
+4. **重启进入官方 Recovery 清除全部数据**（首次解锁必须清数据才能正常解密进系统）：
    ```bash
    fastboot reboot recovery
    ```
