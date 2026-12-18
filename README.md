@@ -18,7 +18,7 @@
 | **当前槽位与最终状态** | `b` 槽，`unlocked: yes`（`Orange State`），`uid=0(root) context=u:r:magisk:s0`，`vr.ko` 已完全移除 |
 
 > **原厂固件参考**：可在 [https://rom.oppo.help/](https://rom.oppo.help/) 按产品代号（`PD2359` / `PD2309`）检索与当前设备版本号精确一致的原厂固件包，提取 `boot.img`、`init_boot.img`、`vendor_boot.img`、`lk.img` 作为修补源与救砖兜底。  
-> **懒人直下（Releases）**：同机型同版本（OriginOS 5 `15.1.21.3`）可直接前往 **[Releases v1.0.0](https://github.com/zhaoboy9692/vivo-x100s-originos5-unlock-root/releases/tag/v1.0.0)** 下载预编译二进制 `vivo-lk-unlock-darwin-arm64`、已修补的 `lk_15.1.21.3_patched.img`、已去 `vr.ko` 的 `vendor_boot_15.1.21.3_no_vr.img` 以及全套原厂兜底镜像。
+> **懒人直下（Releases）**：同机型同版本（OriginOS 5 `15.1.21.3`）可直接前往 **[Releases v1.0.0](https://github.com/zhaoboy9692/vivo-x100s-originos5-unlock-root/releases/tag/v1.0.0)** 下载预编译二进制 `vivo-lk-unlock-darwin-arm64`、已修补的 `lk_15.1.21.3_patched.img`、已去 `vr.ko` 的 `vendor_boot_15.1.21.3_no_vr.img`、已打好 APatch 的 `apatch_11289_0.13.9_boot_15.1.21.3_qwer1234.img`（**SuperKey 密钥：`qwer1234`**）以及全套原厂兜底镜像。
 
 ---
 
@@ -133,7 +133,7 @@ vivo 系统会在启动阶段从 `vendor_boot` 加载反 Root 内核模块 `vr.k
 
 ### Step 6：修补 `boot.img` 并通过 `fastbootd` 刷入永久 Root
 
-1. 将原厂 `boot_b.img` 推送到手机，在手机上使用 **APatch**（实测版本 `0.13.9` / `11289`）选择该镜像完成修补，并导出修补后的 `apatch_patched_*.img` 到电脑：
+1. 同版本（`15.1.21.3`）可直接从 Releases 下载已修补好的 **`apatch_11289_0.13.9_boot_15.1.21.3_qwer1234.img`**（APatch `0.13.9` / `11289`，**SuperKey 密钥：`qwer1234`**）；如需自定义密钥，将原厂 `boot_b.img` 推送到手机，在 APatch App 中选择该镜像修补并导出到电脑：
    ```bash
    adb push ./device_backup/boot_b.img /sdcard/Download/boot_15.1.21.3.img
    # 在手机 APatch App 中修补完成后拉取回电脑
